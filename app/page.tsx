@@ -1,65 +1,174 @@
-import Image from "next/image";
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import {
+  AnimalRecord,
+  Player,
+  calculateXp,
+  getCurrentPlayerId,
+  getTier,
+  logoutPlayer,
+} from "@/lib/animaldex";
+import { supabase } from "@/lib/supabase";
+
+type ServerMessage = {
+  id: string;
+  message: string;
+  created_at: string;
+};
 
 export default function Home() {
+  const [records, setRecords] = useState<AnimalRecord[]>([]);
+  const [player, setPlayer] = useState<Player | null>(null);
+  const [latestMessage, setLatestMessage] = useState<ServerMessage | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    loadData();
+
+    const interval = setInterval(() => {
+      loadLatestMessage();
+    }, 10000);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  async function loadData() {
+    const playerId = getCurrentPlayerId();
+
+    if (playerId) {
+      const { data: playerData } = await supabase
+        .from("players")
+        .select("*")
+        .eq("id", playerId)
+        .maybeSingle();
+
+      if (playerData) {
+        setPlayer(playerData as Player);
+
+        const { data: animals } = await supabase
+          .from("animals")
+          .select("*")
+          .eq("player_id", playerId)
+          .order("created_at", { ascending: false });
+
+        setRecords((animals ?? []) as AnimalRecord[]);
+      } else {
+        logoutPlayer();
+      }
+    }
+
+    await loadLatestMessage();
+    setIsLoading(false);
+  }
+
+  async function loadLatestMessage() {
+    const { data: messages } = await supabase
+      .from("server_messages")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(1);
+
+    const latest = (messages?.[0] ?? null) as ServerMessage | null;
+
+    setLatestMessage((current) => {
+      if (!latest) return current;
+      if (!current) return latest;
+      if (current.id !== latest.id) return latest;
+      return current;
+    });
+  }
+
+  function handleLogout() {
+    logoutPlayer();
+    location.href = "/";
+  }
+
+  const xp = calculateXp(records);
+  const tier = getTier(xp);
+  const speciesCount = new Set(records.map((record) => record.name)).size;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="min-h-screen bg-slate-950 p-6 text-white">
+      <section className="mx-auto max-w-md pt-10">
+        <p className="text-sm text-slate-400">AnimalDex</p>
+        <h1 className="mt-2 text-4xl font-bold">현실 동물 도감</h1>
+
+        <div className="mt-8 rounded-2xl bg-slate-900 p-5">
+          <p className="text-slate-400">프로필</p>
+
+          {isLoading && <p className="mt-2 text-slate-400">불러오는 중...</p>}
+
+          {!isLoading && !player && (
+            <div>
+              <h2 className="mt-1 text-2xl font-bold">게스트</h2>
+              <p className="mt-1 text-slate-400">로그인이 필요해.</p>
+
+              <Link
+                href="/auth"
+                className="mt-4 block rounded-2xl bg-emerald-500 p-4 text-center font-bold text-slate-950"
+              >
+                로그인 / 회원가입
+              </Link>
+            </div>
+          )}
+
+          {!isLoading && player && (
+            <div>
+              <h2 className="mt-1 text-2xl font-bold">🏅 {player.user_name}</h2>
+              <p className="mt-1 text-yellow-400">
+                {tier} · {xp} XP
+              </p>
+              <p className="mt-1 text-sm text-slate-400">
+                발견한 종 {speciesCount}종
+              </p>
+
+              <button
+                onClick={handleLogout}
+                className="mt-4 w-full rounded-2xl bg-slate-800 p-3 text-sm text-slate-300"
+              >
+                로그아웃
+              </button>
+            </div>
+          )}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+
+        {latestMessage && (
+          <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+            <p className="text-sm text-yellow-400">📢 서버 소식</p>
+            <p className="mt-1 text-sm text-slate-200">
+              {latestMessage.message}
+            </p>
+            <p className="mt-2 text-xs text-slate-500">
+              {new Date(latestMessage.created_at).toLocaleString()}
+            </p>
+          </div>
+        )}
+
+        <div className="mt-8 grid gap-4">
+          <Link
+            href="/capture"
+            className="rounded-2xl bg-emerald-500 p-5 text-center text-lg font-bold text-slate-950"
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            촬영하기
+          </Link>
+
+          <Link
+            href="/dex"
+            className="rounded-2xl bg-slate-800 p-5 text-center text-lg font-bold"
           >
-            Documentation
-          </a>
+            도감 보기
+          </Link>
+
+          <Link
+            href="/ranking"
+            className="rounded-2xl bg-slate-800 p-5 text-center text-lg font-bold"
+          >
+            랭킹
+          </Link>
         </div>
-      </main>
-    </div>
+      </section>
+    </main>
   );
 }
